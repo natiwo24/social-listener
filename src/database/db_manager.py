@@ -2,9 +2,8 @@
 
 import sqlite3
 import logging
-from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -21,68 +20,67 @@ class DatabaseManager:
         """Get database connection."""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
         return conn
     
     def init_db(self) -> None:
         """Initialize database schema."""
         conn = self.get_connection()
-        cursor = conn.cursor()
-        
-        # Posts table
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS posts (
-                id TEXT PRIMARY KEY,
-                source TEXT NOT NULL,
-                platform TEXT NOT NULL,
-                title TEXT,
-                content TEXT,
-                author TEXT,
-                url TEXT,
-                score INTEGER DEFAULT 0,
-                created_at TIMESTAMP,
-                collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                processed INTEGER DEFAULT 0
-            )
-        """)
-        
-        # Comments table
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS comments (
-                id TEXT PRIMARY KEY,
-                post_id TEXT NOT NULL,
-                platform TEXT NOT NULL,
-                author TEXT,
-                content TEXT,
-                score INTEGER DEFAULT 0,
-                created_at TIMESTAMP,
-                collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(post_id) REFERENCES posts(id)
-            )
-        """)
-        
-        # Analysis results table
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS analysis_results (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                post_id TEXT NOT NULL,
-                analysis_type TEXT NOT NULL,
-                sentiment TEXT,
-                topics TEXT,
-                summary TEXT,
-                raw_analysis TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(post_id) REFERENCES posts(id)
-            )
-        """)
-        
-        conn.commit()
-        conn.close()
+        try:
+            cursor = conn.cursor()
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS posts (
+                    id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    title TEXT,
+                    content TEXT,
+                    author TEXT,
+                    url TEXT,
+                    score INTEGER DEFAULT 0,
+                    created_at TIMESTAMP,
+                    collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    processed INTEGER DEFAULT 0
+                )
+            """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS comments (
+                    id TEXT PRIMARY KEY,
+                    post_id TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    author TEXT,
+                    content TEXT,
+                    score INTEGER DEFAULT 0,
+                    created_at TIMESTAMP,
+                    collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(post_id) REFERENCES posts(id)
+                )
+            """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS analysis_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post_id TEXT NOT NULL,
+                    analysis_type TEXT NOT NULL,
+                    sentiment TEXT,
+                    topics TEXT,
+                    summary TEXT,
+                    raw_analysis TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(post_id) REFERENCES posts(id)
+                )
+            """)
+            conn.commit()
+        finally:
+            conn.close()
         logger.info("Database initialized successfully")
     
     def insert_post(self, post_data: Dict) -> bool:
         """Insert a post into the database."""
+        conn = self.get_connection()
         try:
-            conn = self.get_connection()
             cursor = conn.cursor()
             
             cursor.execute("""
@@ -102,16 +100,14 @@ class DatabaseManager:
             ))
             
             conn.commit()
+            return cursor.rowcount == 1
+        finally:
             conn.close()
-            return True
-        except Exception as e:
-            logger.error(f"Error inserting post: {e}")
-            return False
     
     def get_unprocessed_posts(self, limit: int = 10) -> List[Dict]:
         """Get unprocessed posts from database."""
+        conn = self.get_connection()
         try:
-            conn = self.get_connection()
             cursor = conn.cursor()
             
             cursor.execute("""
@@ -119,31 +115,27 @@ class DatabaseManager:
             """, (limit,))
             
             posts = [dict(row) for row in cursor.fetchall()]
-            conn.close()
             return posts
-        except Exception as e:
-            logger.error(f"Error fetching unprocessed posts: {e}")
-            return []
+        finally:
+            conn.close()
     
     def mark_post_processed(self, post_id: str) -> bool:
         """Mark a post as processed."""
+        conn = self.get_connection()
         try:
-            conn = self.get_connection()
             cursor = conn.cursor()
             
             cursor.execute("UPDATE posts SET processed = 1 WHERE id = ?", (post_id,))
             
             conn.commit()
+            return cursor.rowcount == 1
+        finally:
             conn.close()
-            return True
-        except Exception as e:
-            logger.error(f"Error marking post as processed: {e}")
-            return False
     
     def insert_analysis(self, analysis_data: Dict) -> bool:
         """Insert analysis results into database."""
+        conn = self.get_connection()
         try:
-            conn = self.get_connection()
             cursor = conn.cursor()
             
             cursor.execute("""
@@ -160,8 +152,58 @@ class DatabaseManager:
             ))
             
             conn.commit()
-            conn.close()
             return True
-        except Exception as e:
-            logger.error(f"Error inserting analysis: {e}")
-            return False
+        finally:
+            conn.close()
+
+    def save_analysis_and_mark_processed(self, analysis_data: Dict) -> None:
+        """Store an analysis and mark its post processed in one transaction."""
+        conn = self.get_connection()
+        try:
+            with conn:
+                conn.execute("""
+                    INSERT INTO analysis_results
+                    (post_id, analysis_type, sentiment, topics, summary, raw_analysis)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (
+                    analysis_data["post_id"],
+                    analysis_data["analysis_type"],
+                    analysis_data.get("sentiment"),
+                    analysis_data.get("topics"),
+                    analysis_data.get("summary"),
+                    analysis_data.get("raw_analysis"),
+                ))
+                cursor = conn.execute(
+                    "UPDATE posts SET processed = 1 WHERE id = ?",
+                    (analysis_data["post_id"],),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError(f"Post not found: {analysis_data['post_id']}")
+        finally:
+            conn.close()
+
+    def get_report_rows(self, since: Optional[str] = None) -> List[Dict]:
+        """Return posts and their latest analysis for reporting and export."""
+        conn = self.get_connection()
+        try:
+            query = """
+                SELECT p.id, p.platform, p.source, p.title, p.content, p.author,
+                       p.url, p.score, p.created_at, p.collected_at, p.processed,
+                       a.sentiment, a.topics, a.summary, a.raw_analysis,
+                       a.created_at AS analyzed_at
+                FROM posts AS p
+                LEFT JOIN analysis_results AS a
+                    ON a.id = (
+                        SELECT MAX(latest.id)
+                        FROM analysis_results AS latest
+                        WHERE latest.post_id = p.id
+                    )
+            """
+            params = ()
+            if since is not None:
+                query += " WHERE p.collected_at >= ?"
+                params = (since,)
+            query += " ORDER BY p.collected_at DESC, p.id"
+            return [dict(row) for row in conn.execute(query, params).fetchall()]
+        finally:
+            conn.close()

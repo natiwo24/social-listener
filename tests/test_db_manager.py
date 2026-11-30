@@ -3,7 +3,7 @@
 import unittest
 import tempfile
 import os
-from pathlib import Path
+import sqlite3
 from src.database.db_manager import DatabaseManager
 
 class TestDatabaseManager(unittest.TestCase):
@@ -39,6 +39,7 @@ class TestDatabaseManager(unittest.TestCase):
         
         result = self.db.insert_post(post_data)
         self.assertTrue(result)
+        self.assertFalse(self.db.insert_post(post_data))
     
     def test_get_unprocessed_posts(self):
         """Test retrieving unprocessed posts."""
@@ -78,6 +79,41 @@ class TestDatabaseManager(unittest.TestCase):
         self.assertTrue(result)
         posts = self.db.get_unprocessed_posts(limit=10)
         self.assertEqual(len(posts), 0)
+
+    def test_analysis_and_processed_flag_commit_together(self):
+        post_data = {
+            "id": "test_atomic",
+            "platform": "reddit",
+            "source": "python",
+            "title": "Atomic save",
+        }
+        self.db.insert_post(post_data)
+
+        self.db.save_analysis_and_mark_processed({
+            "post_id": "test_atomic",
+            "analysis_type": "full",
+            "sentiment": "positive",
+            "topics": "python",
+            "summary": "A test post",
+        })
+
+        self.assertEqual(self.db.get_unprocessed_posts(), [])
+        self.assertEqual(len(self.db.get_report_rows()), 1)
+
+    def test_failed_analysis_does_not_create_partial_result(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.save_analysis_and_mark_processed({
+                "post_id": "missing_post",
+                "analysis_type": "full",
+                "sentiment": "positive",
+            })
+
+        connection = self.db.get_connection()
+        try:
+            count = connection.execute("SELECT COUNT(*) FROM analysis_results").fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(count, 0)
 
 if __name__ == "__main__":
     unittest.main()

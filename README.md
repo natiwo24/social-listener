@@ -6,11 +6,11 @@ Social Listener is a learning project for collecting developer conversations fro
 
 This repository contains a single-run Python prototype, not a deployed service. Reddit search and SQLite storage are implemented; X/Twitter collection, scheduling, dashboards, and email digests are not.
 
-**The default pipeline currently has two blockers:** the Reddit hot-post call is incompatible with the pinned PRAW version, and the hard-coded Claude model has been retired. The program can still mark posts as processed after analysis fails. Read the [learning and operations guide](docs/LEARNING_GUIDE.md) before running it on data you want to keep.
+The local pipeline collects top Reddit posts, analyzes pending posts, and stores successful results in SQLite. Reddit collection and Claude analysis require API credentials. Failed collection or analysis is reported; posts are marked processed only when both the analysis and its database update succeed. X collection remains a stub.
 
 ## Local setup
 
-Use Python 3.9 or later, with SQLite available in the Python installation. From the repository root, create and activate a virtual environment:
+Use Python 3.10 or later, with SQLite available in the Python installation. From the repository root, create and activate a virtual environment:
 
 ```powershell
 python -m venv venv
@@ -19,27 +19,35 @@ python -m venv venv
 
 On macOS or Linux, activate it with `source venv/bin/activate` instead.
 
-Install the dependencies used by the current application:
+Install the project dependencies:
 
-```text
-python -m pip install "praw==7.7.0" "anthropic==0.28.0" "python-dotenv==1.0.0" "httpx==0.27.2"
+```powershell
+python -m pip install -r requirements.txt
 ```
-
-This is a temporary workaround: `requirements.txt` incorrectly lists the standard-library module `sqlite3` as a pip package, and the pinned Anthropic SDK is incompatible with HTTPX 0.28 or later. See [troubleshooting](docs/LEARNING_GUIDE.md#troubleshooting) before installing.
 
 Copy `.env.example` to `.env` (`Copy-Item .env.example .env` on Windows, or `cp .env.example .env` on macOS/Linux). Set `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, and a descriptive `REDDIT_USER_AGENT` for Reddit. Set `ANTHROPIC_API_KEY` before attempting analysis. Keep `.env` private; the repository ignores it. The X credentials are unused by the current entry point.
 
 The default database is `data/social_listener.db`, relative to the working directory. Running from a different directory changes that location unless `DB_PATH` is set to an absolute path.
 
-The [guide](docs/LEARNING_GUIDE.md#try-reddit-search) shows how to collect and inspect posts using the existing search method without running the broken default pipeline.
+The [guide](docs/LEARNING_GUIDE.md#try-reddit-search) shows how to collect and inspect posts using the Reddit search method.
 
-After reviewing the limitations, run the current entry point from the repository root:
+Run the pipeline from the repository root:
 
 ```powershell
-python .\src\main.py
+python -m src.main
 ```
 
-On macOS or Linux, use `python src/main.py`.
+Use the same module command on macOS and Linux.
+
+The configured Claude model defaults to `claude-sonnet-5-5`; override it with `ANTHROPIC_MODEL` if needed. The pipeline processes at most five posts from each of the first two configured subreddits and analyzes at most three pending posts per run.
+
+Generate a local HTML dashboard for the most recent 30 days:
+
+```powershell
+python -m src.reporting --format html --days 30 --output report.html
+```
+
+Use `--format csv` or `--format json` to export the same date-filtered records instead. The report is local and contains collected post text and model-generated analysis; protect exports accordingly.
 
 ## Documentation
 
@@ -48,7 +56,7 @@ On macOS or Linux, use `python src/main.py`.
 
 ## Tests
 
-The existing database tests use Python's standard library and do not call external APIs:
+The automated tests use mocks and temporary SQLite databases; they do not call external APIs:
 
 ```text
 python -m unittest discover -s tests -v

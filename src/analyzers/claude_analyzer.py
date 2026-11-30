@@ -1,8 +1,8 @@
 """Claude-based analyzer for Social Listener."""
 
-import logging
 import json
-from typing import Dict, Optional
+import logging
+from typing import Dict
 from anthropic import Anthropic
 
 logger = logging.getLogger(__name__)
@@ -10,11 +10,20 @@ logger = logging.getLogger(__name__)
 class ClaudeAnalyzer:
     """Analyzes social media posts and comments using Claude API."""
     
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, model: str = "claude-sonnet-5-5"):
         """Initialize Claude analyzer."""
         self.client = Anthropic(api_key=api_key)
-        self.model = "claude-3-5-sonnet-20241022"
+        self.model = model
         logger.info("Claude analyzer initialized")
+
+    def _request_json(self, prompt: str) -> Dict:
+        """Request and parse a JSON response, surfacing API and parsing failures."""
+        message = self.client.messages.create(
+            model=self.model,
+            max_tokens=1024,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return json.loads(message.content[0].text)
     
     def analyze_sentiment(self, text: str) -> Dict:
         """
@@ -23,27 +32,18 @@ class ClaudeAnalyzer:
         Returns:
             Dict with sentiment and confidence
         """
-        try:
-            message = self.client.messages.create(
-                model=self.model,
-                max_tokens=1024,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": f"""Analyze the sentiment of this text. 
-                        Respond ONLY with a JSON object like: {{"sentiment": "positive/neutral/negative", "confidence": 0.95}}
-                        
-                        Text: {text}"""
-                    }
-                ]
-            )
-            
-            response_text = message.content[0].text
-            result = json.loads(response_text)
-            return result
-        except Exception as e:
-            logger.error(f"Error analyzing sentiment: {e}")
-            return {"sentiment": "unknown", "confidence": 0}
+        result = self._request_json(
+            f"""Analyze the sentiment of this text.
+            Respond ONLY with a JSON object like: {{"sentiment": "positive", "confidence": 0.95}}
+
+            Text: {text}"""
+        )
+        if result.get("sentiment") not in {"positive", "neutral", "negative"}:
+            raise ValueError("Claude returned an invalid sentiment")
+        confidence = result.get("confidence")
+        if not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+            raise ValueError("Claude returned an invalid sentiment confidence")
+        return result
     
     def extract_topics(self, text: str) -> Dict:
         """
@@ -52,27 +52,15 @@ class ClaudeAnalyzer:
         Returns:
             Dict with identified topics and technologies
         """
-        try:
-            message = self.client.messages.create(
-                model=self.model,
-                max_tokens=1024,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": f"""Extract the main topics and technologies discussed. 
-                        Respond ONLY with a JSON object like: {{"topics": ["topic1", "topic2"], "technologies": ["tech1", "tech2"]}}
-                        
-                        Text: {text}"""
-                    }
-                ]
-            )
-            
-            response_text = message.content[0].text
-            result = json.loads(response_text)
-            return result
-        except Exception as e:
-            logger.error(f"Error extracting topics: {e}")
-            return {"topics": [], "technologies": []}
+        result = self._request_json(
+            f"""Extract the main topics and technologies discussed.
+            Respond ONLY with a JSON object like: {{"topics": ["topic1"], "technologies": ["tech1"]}}
+
+            Text: {text}"""
+        )
+        if not isinstance(result.get("topics"), list) or not isinstance(result.get("technologies"), list):
+            raise ValueError("Claude returned invalid topics")
+        return result
     
     def summarize(self, text: str, max_length: int = 200) -> Dict:
         """
@@ -81,27 +69,15 @@ class ClaudeAnalyzer:
         Returns:
             Dict with summary
         """
-        try:
-            message = self.client.messages.create(
-                model=self.model,
-                max_tokens=1024,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": f"""Summarize this text in {max_length} characters or less. 
-                        Respond ONLY with a JSON object like: {{"summary": "brief summary"}}
-                        
-                        Text: {text}"""
-                    }
-                ]
-            )
-            
-            response_text = message.content[0].text
-            result = json.loads(response_text)
-            return result
-        except Exception as e:
-            logger.error(f"Error summarizing: {e}")
-            return {"summary": "Unable to summarize"}
+        result = self._request_json(
+            f"""Summarize this text in {max_length} characters or less.
+            Respond ONLY with a JSON object like: {{"summary": "brief summary"}}
+
+            Text: {text}"""
+        )
+        if not isinstance(result.get("summary"), str):
+            raise ValueError("Claude returned an invalid summary")
+        return result
     
     def analyze_full(self, post_data: Dict) -> Dict:
         """

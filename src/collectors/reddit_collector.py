@@ -21,7 +21,7 @@ class RedditCollector:
             logger.info("Reddit collector initialized successfully")
         except Exception as e:
             logger.error(f"Failed to initialize Reddit collector: {e}")
-            self.reddit = None
+            raise
     
     def collect_posts(self, subreddit: str, limit: int = 25, time_filter: str = "day") -> List[Dict]:
         """
@@ -36,22 +36,22 @@ class RedditCollector:
             List of post dictionaries
         """
         if not self.reddit:
-            logger.error("Reddit client not initialized")
-            return []
+            raise RuntimeError("Reddit client not initialized")
         
         posts = []
         try:
             sub = self.reddit.subreddit(subreddit)
             
-            # Get hot posts from subreddit
-            for post in sub.hot(time_filter=time_filter, limit=limit):
+            # Reddit's top listing supports a time filter; hot listings do not.
+            for post in sub.top(time_filter=time_filter, limit=limit):
                 if not post.stickied:  # Skip stickied posts
                     posts.append(self._parse_post(post, subreddit))
             
             logger.info(f"Collected {len(posts)} posts from r/{subreddit}")
         except Exception as e:
             logger.error(f"Error collecting posts from r/{subreddit}: {e}")
-        
+            raise
+
         return posts
     
     def collect_post_comments(self, submission_id: str, limit: int = 50) -> List[Dict]:
@@ -66,8 +66,7 @@ class RedditCollector:
             List of comment dictionaries
         """
         if not self.reddit:
-            logger.error("Reddit client not initialized")
-            return []
+            raise RuntimeError("Reddit client not initialized")
         
         comments = []
         try:
@@ -82,6 +81,7 @@ class RedditCollector:
             logger.info(f"Collected {len(comments)} comments from submission {submission_id}")
         except Exception as e:
             logger.error(f"Error collecting comments from {submission_id}: {e}")
+            raise
         
         return comments
     
@@ -98,8 +98,7 @@ class RedditCollector:
             List of post dictionaries
         """
         if not self.reddit:
-            logger.error("Reddit client not initialized")
-            return []
+            raise RuntimeError("Reddit client not initialized")
         
         posts = []
         try:
@@ -115,6 +114,7 @@ class RedditCollector:
             logger.info(f"Found {len(posts)} posts matching '{query}'")
         except Exception as e:
             logger.error(f"Error searching for '{query}': {e}")
+            raise
         
         return posts
     
